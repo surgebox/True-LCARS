@@ -14,10 +14,15 @@ Window {
         backendEnabled: false
         open: true
         ready: true
-        trafficHistory: Array.from({length: 24}, (_, i) => ({
-            rx: 21000 + 17000 * Math.sin(i * 0.55) ** 2 + (i % 5 === 0 ? 18000 : 0),
-            tx: 6000 + 8500 * Math.cos(i * 0.42) ** 2
-        }))
+        pingView: Quickshell.env("LCARS_PING_PREVIEW") === "1"
+        pingStatus: "HOST REACHABLE"
+        pingOutput: "PING example.com (93.184.215.14) 56(84) bytes of data.\n"
+            + "64 bytes from 93.184.215.14: icmp_seq=1 ttl=52 time=18.7 ms\n"
+            + "64 bytes from 93.184.215.14: icmp_seq=2 ttl=52 time=19.1 ms\n"
+            + "64 bytes from 93.184.215.14: icmp_seq=3 ttl=52 time=18.9 ms\n"
+            + "64 bytes from 93.184.215.14: icmp_seq=4 ttl=52 time=19.0 ms\n\n"
+            + "--- example.com ping statistics ---\n"
+            + "4 packets transmitted, 4 received, 0% packet loss\n"
         connectionInfo: ({iface: "wlan0", type: "wifi", ip: "192.168.0.53", prefix: "24",
             gateway: "192.168.0.1", freq: "5240", bitrate: "867 Mbit/s",
             internet_ping_ms: "15", downloadBps: 234496, uploadBps: 18432})

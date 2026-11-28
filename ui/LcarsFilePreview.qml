@@ -8,8 +8,10 @@ Rectangle {
     property var file: ({})
     property bool loading: false
     property bool browserVisible: true
+    property bool trashView: false
     signal pageRequested(int page)
     signal openRequested()
+    signal restoreRequested()
     readonly property bool media: file.kind === "audio" || file.kind === "video"
     color: LcarsUi.black
     onFileChanged: player.stop()
@@ -50,7 +52,10 @@ Rectangle {
         }
         Text {
             width: parent.width
-            text: root.file.mime ? "TYPE  " + root.file.mime + "    /    SIZE  " + root.bytes(root.file.size)
+            text: root.trashView && root.file.kind === "trash"
+                ? "ORIGINAL  " + (root.file.original || "UNKNOWN")
+                  + "\nDELETED  " + (root.file.deleted || "UNKNOWN")
+                : root.file.mime ? "TYPE  " + root.file.mime + "    /    SIZE  " + root.bytes(root.file.size)
                 + "\nMODIFIED  " + root.file.modified + "    /    ACCESS  " + root.file.permissions
                 : "SELECT A FILE OR FOLDER IN THE COLUMNS"
             color: LcarsUi.mauve
@@ -81,6 +86,15 @@ Rectangle {
                 color: LcarsUi.mauve; size: 25; fit: true
                 horizontalAlignment: Text.AlignHCenter
             }
+        }
+        LcarsLabel {
+            anchors.centerIn: parent
+            width: parent.width - LcarsUi.u(36)
+            visible: root.trashView && root.file.kind === "trash"
+            text: root.file.directory ? "TRASHED FOLDER\nRESTORE TO ORIGINAL LOCATION"
+                : "TRASHED FILE\nRESTORE TO ORIGINAL LOCATION"
+            horizontalAlignment: Text.AlignHCenter
+            color: LcarsUi.mauve; size: 22; fit: true
         }
         Image {
             id: picture
@@ -203,7 +217,12 @@ Rectangle {
             Text { anchors.verticalCenter: parent.verticalCenter; text: "PAGE " + root.file.page + " / " + root.file.pages; color: LcarsUi.amber; font.family: LcarsUi.font; font.pixelSize: LcarsUi.u(19) }
             LcarsFileAction { text: "›"; enabled: root.file.page < root.file.pages && !root.loading; onClicked: root.pageRequested(root.file.page + 1) }
         }
-        LcarsFileAction { text: "OPEN IN DEFAULT APP ↗"; visible: !!root.file.url && root.file.kind !== "directory"; onClicked: root.openRequested() }
+        LcarsFileAction { text: "OPEN IN DEFAULT APP ↗"; visible: !root.trashView && !!root.file.url && root.file.kind !== "directory"; onClicked: root.openRequested() }
+        LcarsFileAction {
+            text: "RESTORE"
+            visible: root.trashView && root.file.kind === "trash"
+            onClicked: root.restoreRequested()
+        }
     }
     MediaPlayer {
         id: player

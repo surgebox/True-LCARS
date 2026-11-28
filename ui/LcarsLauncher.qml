@@ -7,6 +7,8 @@ FocusScope {
     id: root
     property bool open: false
     property bool ready: false
+    property bool serviceRestarting: false
+    property string queuedLaunchId: ""
     property string tab: "my"
     property var apps: []
     property var pendingRemoval: null
@@ -39,6 +41,8 @@ FocusScope {
         return items
     }
     signal launched()
+    signal searchStarted()
+    signal installCompleted()
     signal inputFocused(var field, string label)
     signal inputBlurred(var field)
 
@@ -54,6 +58,9 @@ FocusScope {
             if (ready) request({op: "apps"})
         }
         if (!open) {
+            queuedLaunchId = ""
+            restartService.stop()
+            serviceRestarting = false
             if (searchBox.activeFocus) searchBox.focus = false
             if (terminalInput.activeFocus) terminalInput.focus = false
             root.inputBlurred(searchBox)
@@ -62,6 +69,18 @@ FocusScope {
     }
     function request(data) {
         if (ready) service.write(JSON.stringify(data) + "\n")
+    }
+    function launchApp(app) {
+        error = ""
+        activity = "OPENING " + app.name + "..."
+        if (ready) {
+            request({op: "launch", id: app.id})
+            return
+        }
+        queuedLaunchId = app.id
+        activity = "CONNECTING APP ACCESS // OPENING " + app.name + "..."
+        serviceRestarting = true
+        restartService.restart()
     }
     function setTab(value) {
         if (tab === value) return
@@ -135,14 +154,32 @@ FocusScope {
         running: root.installing && root.terminalProgress < 0
         onTriggered: root.terminalPulse = (root.terminalPulse + 1) % 16
     }
+    Timer {
+        id: restartService
+        interval: 250
+        onTriggered: root.serviceRestarting = false
+    }
 
     Process {
         id: service
         command: ["python3", "-u", root.script]
         stdinEnabled: true
-        running: root.open || root.installing
-        onStarted: { root.ready = true; root.request({op: "apps"}) }
-        onExited: { root.ready = false; if (root.open) root.error = "Launcher service stopped. Reopen LAUNCH to retry." }
+        running: (root.open || root.installing) && !root.serviceRestarting
+        onStarted: {
+            root.ready = true
+            root.error = ""
+            if (root.queuedLaunchId) {
+                const id = root.queuedLaunchId
+                root.queuedLaunchId = ""
+                root.request({op: "launch", id: id})
+            }
+            root.request({op: "apps"})
+        }
+        onExited: {
+            root.ready = false
+            if (root.open && !root.serviceRestarting)
+                root.error = "App access stopped. Tap an app to reconnect."
+        }
         stdout: SplitParser {
             onRead: line => {
                 try {
@@ -158,6 +195,7 @@ FocusScope {
                         root.activity = ""
                     } else if (message.op === "launch") {
                         root.error = message.error || ""
+                        root.activity = ""
                         if (!message.error) root.launched()
                     } else if (message.op === "install_started") {
                         root.installing = true
@@ -179,6 +217,7 @@ FocusScope {
                         root.installing = false
                         root.passwordPrompt = false
                         if (message.code === 0) root.terminalProgress = 100
+                        if (message.code === 0 && root.operation === "install") root.installCompleted()
                         root.appendTerminalOutput("\nProcess exited with code " + message.code + ".\n")
                         root.activity = message.code === 0
                             ? (root.operation === "uninstall" ? "REMOVAL COMPLETE" : "INSTALLATION COMPLETE")
@@ -204,6 +243,7 @@ FocusScope {
             root.error = ""
             if (searchBox.text.trim().length >= 2) {
                 root.activity = "SEARCHING SOFTWARE SOURCES..."
+                root.searchStarted()
                 root.request({op: "search", query: searchBox.text.trim()})
             } else root.activity = "Enter at least two characters to search."
         }
@@ -333,7 +373,7 @@ FocusScope {
                     id: appHover
                     anchors.fill: parent; hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: root.request({op: "launch", id: appCell.modelData.id})
+                    onClicked: root.launchApp(appCell.modelData)
                 }
                 Rectangle {
                     x: parent.width - width - LcarsUi.u(13)

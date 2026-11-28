@@ -29,6 +29,7 @@ Item {
     property string clockText: ""
     property color backdrop: LcarsUi.black    // the strip behind everything
     property color accent: LcarsUi.yellow     // caps + the long bar
+    property color clockColor: LcarsUi.black
     property color ink: LcarsUi.honey         // the floating title
 
     property real barHeight: 56               // the caps/bar/text zone
@@ -168,7 +169,7 @@ Item {
         anchors.rightMargin: LcarsUi.u(20)
         y: root.height / 2 + clockFontPx * clockRatio / 2 - clockFontPx * clockFontMetrics.ascent / 100
         text: root.clockText
-        color: LcarsUi.black
+        color: root.clockColor
         font.family: LcarsUi.font
         font.pixelSize: clockFontPx
         font.weight: Font.Light

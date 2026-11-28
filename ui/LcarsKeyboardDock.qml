@@ -6,6 +6,7 @@ import "../theme"
 Item {
     id: root
     property bool open: false
+    property bool autoPull: true
     property var target: null
     property string targetLabel: ""
     property bool externalTarget: false
@@ -33,6 +34,7 @@ Item {
 
     signal enterPressed()
     signal externalKey(string key, bool special)
+    signal keyActivated(string key)
 
     function show(field, label) {
         openedForExternalField = false
@@ -47,7 +49,7 @@ Item {
         offset = 0
     }
     function externalFocus(editable) {
-        if (editable && !open && !target && !dragging) {
+        if (autoPull && editable && !open && !target && !dragging) {
             show(null, "")
             openedForExternalField = true
         } else if (!editable && openedForExternalField) {
@@ -57,6 +59,10 @@ Item {
     function toggle() {
         if (open) close()
         else { offset = 0; open = true }
+    }
+    function toggleAutoPull() {
+        autoPull = !autoPull
+        if (!autoPull && openedForExternalField) close()
     }
     function clearTarget(field) {
         if (target !== field) return
@@ -122,10 +128,13 @@ Item {
             height: Math.max(implicitHeight, root.height - root.bottomMargin - sheet.y)
             target: root.target
             targetLabel: root.targetLabel
+            keyboardAutoPull: root.autoPull
             externalTarget: root.externalTarget
             frameColor: root.frameColor
             onEnterPressed: root.enterPressed()
             onExternalKey: (key, special) => root.externalKey(key, special)
+            onKeyActivated: key => root.keyActivated(key)
+            onAutoPullToggled: root.toggleAutoPull()
         }
     }
 }

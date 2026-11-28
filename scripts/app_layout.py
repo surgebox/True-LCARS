@@ -452,9 +452,10 @@ def main():
                                 action.get("zone"))
                 elif action.get("action") == "move_workspace" and action.get("source") in candidates:
                     destination = action.get("workspace")
-                    if (type(destination) is int and 1 <= destination <= 5
-                            and destination != workspace
-                            and dispatcher.move_to_workspace(action["source"], destination)):
+                    moved = False
+                    if type(destination) is int and 1 <= destination <= 5 and destination != workspace:
+                        moved = dispatcher.move_to_workspace(action["source"], destination)
+                    if moved:
                         tree = remove_leaf(tree, action["source"])
                 elif action.get("action") == "close" and action.get("source") in candidates:
                     dispatcher.send(

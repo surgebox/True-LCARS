@@ -35,6 +35,47 @@ import "ui"
 Item {
     id: win
     property bool desktopMode: false
+    property bool redAlertActive: false
+    property string redAlertMessage: ""
+    property bool redAlertWhite: false
+    readonly property color alertRed: "#8f0000"
+    function triggerRedAlert(message) {
+        redAlertActive = true
+        redAlertMessage = message || "RED ALERT"
+        redAlertWhite = false
+        soundBoard.alert()
+        redAlertVisualTimer.restart()
+        redAlertFlashTimer.start()
+    }
+    Timer { id: redAlertVisualTimer; interval: 20000; onTriggered: { win.redAlertActive = false; win.redAlertMessage = ""; redAlertFlashTimer.stop() } }
+    Timer { id: redAlertFlashTimer; interval: 400; repeat: true; onTriggered: win.redAlertWhite = !win.redAlertWhite }
+    LcarsSoundBoard { id: soundBoard; active: win.desktopMode }
+    Process {
+        id: soundWatcher
+        command: ["python3", Qt.resolvedUrl("scripts/sound_watch.py").toString().replace(/^file:\/\//, "")]
+        running: win.desktopMode
+        stdout: SplitParser {
+            onRead: line => {
+                try {
+                    const event = JSON.parse(line).event
+                    if (event === "transfer") soundBoard.transfer()
+                    else if (event === "red_alert") win.triggerRedAlert("NETWORK LOST")
+                } catch (e) { console.warn("LCARS sound watcher:", line) }
+            }
+        }
+    }
+    Timer {
+        interval: 10000
+        running: win.desktopMode
+        repeat: true
+        onTriggered: { if (!soundWatcher.running) soundWatcher.running = true }
+    }
+    Connections {
+        target: Hyprland
+        function onRawEvent(event) {
+            if (win.desktopMode && event.name === "openwindow") soundBoard.windowSpawn()
+        }
+    }
     property string monitorName: ""
     property var hyprMonitor: null
     property var activeWindow: null
@@ -45,7 +86,7 @@ Item {
     readonly property real appAreaY: appArea.y
     readonly property real appAreaWidth: appArea.width
     readonly property real appAreaHeight: appArea.height
-    readonly property bool internalPage: activeFn === "archive" || activeFn === "network" || activeFn === "launch"
+    readonly property bool internalPage: activeFn === "archive" || activeFn === "network" || activeFn === "launch" || activeFn === "system"
     readonly property bool powerMenuOpen: powerMenu.visible
     readonly property bool networkMenuOpen: networkMenu.open
     readonly property bool captureAppArea: internalPage || powerMenuOpen || networkMenuOpen
@@ -58,7 +99,7 @@ Item {
     property string dragSource: ""
     property string dropTarget: ""
     property string dropZone: ""
-    property int dropWorkspace: 0
+    property var dropWorkspace: 0
     property string selectedArrangeWindow: ""
     readonly property var selectedArrangeItem: arrangedWindows.find(
         item => item.address === selectedArrangeWindow) || null
@@ -66,6 +107,33 @@ Item {
         if (!arrangeMode) {
             selectedArrangeWindow = ""
             dropWorkspace = 0
+            if (!dragMode) windowControlIdle.stop()
+        } else touchWindowControl()
+    }
+    // Release either window-control mode after five seconds without a drag.
+    function touchWindowControl() {
+        if (dragMode || arrangeMode) windowControlIdle.restart()
+    }
+    onDragModeChanged: {
+        if (dragMode) touchWindowControl()
+        else if (!arrangeMode) windowControlIdle.stop()
+    }
+    onDragSourceChanged: touchWindowControl()
+    onNativeDragChanged: {
+        // Native drag updates can arrive every poll; the timeout only matters
+        // after release, so restart it when the drag becomes idle.
+        if (!nativeDrag) touchWindowControl()
+    }
+    Timer {
+        id: windowControlIdle
+        interval: 5000
+        onTriggered: {
+            if (win.dragSource || win.nativeDrag) {
+                restart()
+                return
+            }
+            win.dragMode = false
+            win.arrangeMode = false
         }
     }
     onArrangedWindowsChanged: {
@@ -380,14 +448,19 @@ Item {
                 win.fileBrowser.filterField.focus = false
             }
         }
-        if (activeFn !== "network" && keyboardDock.target === networkScreen.passwordField)
-            keyboardDock.clearTarget(networkScreen.passwordField)
+        if (activeFn !== "network") {
+            if (keyboardDock.target === networkScreen.passwordField)
+                keyboardDock.clearTarget(networkScreen.passwordField)
+            if (keyboardDock.target === networkScreen.pingField)
+                keyboardDock.clearTarget(networkScreen.pingField)
+        }
         if (activeFn !== "launch" && keyboardDock.target === launchScreen.searchField)
             keyboardDock.clearTarget(launchScreen.searchField)
     }
     property color activeAccent: LcarsUi.brick
     readonly property LcarsFileBrowser fileBrowser: fileLoader.item as LcarsFileBrowser
     readonly property string modeTitle: {
+        if (win.redAlertActive) return win.redAlertMessage
         for (const block of win.defaultRailBlocks) {
             if (block.fn === win.activeFn) return block.text
         }
@@ -406,18 +479,17 @@ Item {
             win.resetMode()
             return
         }
+        if (win.activeFn === "archive" && fn === "main") { win.resetMode(); return }
         if (win.activeFn !== "archive") { win.selectFn(fn, acc); return }
         const browser = win.fileBrowser
         if (!browser || !browser.ready) return
         switch (fn) {
-        case "back": browser.goBack(); break
-        case "forward": browser.goForward(); break
         case "up": browser.up(); break
         case "home": browser.navigate(browser.homePath); break
-        case "root": browser.navigate("/"); break
-        case "refresh": browser.refresh(); break
+        case "rename": browser.beginRename(browser.selectedPath); break
+        case "delete": browser.confirmTrash(); break
+        case "trash": browser.openTrash(); break
         case "hidden": browser.toggleHidden(); break
-        case "main": win.resetMode(); break
         }
     }
 
@@ -584,6 +656,19 @@ Item {
     // values on screen rather than blanking the capsules.
     // =======================================================================
     property var battery: ({present: false, percent: 0, plugged: false, status: "UNAVAILABLE"})
+    property bool batteryInitialized: false
+    property bool previousPlugged: false
+    property bool batteryAlerted: false
+    onBatteryChanged: {
+        if (!battery.present) return
+        if (batteryInitialized && !previousPlugged && battery.plugged) soundBoard.charge()
+        previousPlugged = battery.plugged
+        batteryInitialized = true
+        if (battery.percent < 10) {
+            if (!batteryAlerted) win.triggerRedAlert("LOW BATTERY")
+            batteryAlerted = true
+        } else batteryAlerted = false
+    }
     Process {
         id: batteryProc
         command: ["python3", Qt.resolvedUrl("scripts/battery.py").toString().replace(/^file:\/\//, "")]
@@ -721,7 +806,8 @@ Item {
                 + win.two(win.now.getMinutes())
                 + (win.expand >= 0.5 ? ":" + win.two(win.now.getSeconds()) : "")
             text: "Hello " + win.userName
-            accent: LcarsUi.yellow
+            accent: win.redAlertActive ? win.alertRed : LcarsUi.yellow
+            clockColor: win.redAlertActive ? LcarsUi.shade : LcarsUi.black
             ink: LcarsUi.honey
 
             powerButton: win.desktopMode
@@ -757,33 +843,30 @@ Item {
     // that happen to be stacked. (COMMAND and LCARS are elbow captions, not
     // column blocks, and keep their own alignment.)
     readonly property var defaultRailBlocks: [
-        { w: 1.0, color: LcarsUi.rust,   text: "SYSTEM",  size: 34, align: "right", pad: 22,
+        { w: 1.0, color: win.redAlertActive ? LcarsUi.red : LcarsUi.rust,   text: "SYSTEM",  size: 34, align: "right", pad: 22,
           fn: "system",  fnName: "SYSTEM" },
-        { w: 1.0, color: LcarsUi.violet, text: "ARCHIVES", size: 34, align: "right", pad: 22,
+        { w: 1.0, color: win.redAlertActive ? LcarsUi.red : LcarsUi.violet, text: "ARCHIVES", size: 34, align: "right", pad: 22,
           fn: "archive", fnName: "FILE ARCHIVE" },
-        { w: 1.0, color: LcarsUi.gold,   text: "NETWORK", size: 34, align: "right", pad: 22,
+        { w: 1.0, color: win.redAlertActive ? LcarsUi.red : LcarsUi.gold,   text: "NETWORK", size: 34, align: "right", pad: 22,
           fn: "network", fnName: "NETWORK" },
-        { w: 1.0, color: LcarsUi.peach,  text: "LAUNCH",  size: 34, align: "right", pad: 22,
+        { w: 1.0, color: win.redAlertActive ? LcarsUi.red : LcarsUi.peach,  text: "LAUNCH",  size: 34, align: "right", pad: 22,
           fn: "launch",  fnName: "APP LAUNCHER" },
-        { w: 1.0, color: LcarsUi.mauve,  text: "COMMS",   size: 34, align: "right", pad: 22,
-          fn: "comms",   fnName: "COMMS" },
-        { w: 1.0, color: LcarsUi.violet, text: "MAIN",    size: 34, align: "right", pad: 22,
+        { w: 1.0, color: win.redAlertActive ? LcarsUi.red : LcarsUi.violet, text: "MAIN",    size: 34, align: "right", pad: 22,
           fn: "home",    fnName: "MAIN DISPLAY" }
     ]
 
     readonly property var fileRailBlocks: [
-        { fn: "back", text: "‹  BACK", enabled: !!fileBrowser && fileBrowser.canGoBack },
-        { fn: "forward", text: "FORWARD  ›", enabled: !!fileBrowser && fileBrowser.canGoForward },
         { fn: "up", text: "UP", enabled: !!fileBrowser && fileBrowser.canGoUp },
         { fn: "home", text: "HOME", enabled: !!fileBrowser && fileBrowser.ready },
-        { fn: "root", text: "ROOT", enabled: !!fileBrowser && fileBrowser.ready },
-        { fn: "refresh", text: "REFRESH", enabled: !!fileBrowser && fileBrowser.ready },
+        { fn: "rename", text: "RENAME", enabled: !!fileBrowser && fileBrowser.canRename },
+        { fn: "delete", text: "DELETE", enabled: !!fileBrowser && fileBrowser.canDelete },
+        { fn: "trash", text: "TRASH", enabled: !!fileBrowser && fileBrowser.ready,
+          selected: !!fileBrowser && fileBrowser.inTrash },
         { fn: "hidden", text: "HIDDEN", enabled: !!fileBrowser && fileBrowser.ready,
           selected: !!fileBrowser && fileBrowser.showHidden },
-        { fn: "main", text: "MAIN" }
+        { fn: "main", text: "MAIN", enabled: true }
     ].map((block, i) => Object.assign({w: 1, color: [LcarsUi.rust, LcarsUi.violet,
-        LcarsUi.gold, LcarsUi.peach, LcarsUi.mauve, LcarsUi.violet, LcarsUi.rust,
-        LcarsUi.violet][i],
+        LcarsUi.gold, LcarsUi.peach, LcarsUi.mauve, LcarsUi.violet][i],
         size: 34, align: "right", pad: 22}, block))
 
     readonly property var networkRailBlocks: [
@@ -918,6 +1001,7 @@ Item {
                     visible: win.activeFn === "archive"
                         || fileStage.x < fileViewport.width - 0.5
                     sourceComponent: LcarsFileBrowser {
+                        onFileChanged: soundBoard.transfer()
                         onInputFocused: (field, label) => keyboardDock.show(field, label)
                         onInputBlurred: field => keyboardDock.clearTarget(field)
                         onOpenedExternally: win.resetMode()
@@ -951,9 +1035,46 @@ Item {
                     open: win.activeFn === "network"
                         || networkStage.x < networkViewport.width - 0.5
                     backendEnabled: open
+                    onScanStarted: soundBoard.installingStarted()
+                    onPingStarted: soundBoard.ping()
                     onDismissed: win.resetMode()
                     onInputFocused: (field, label) => keyboardDock.show(field, label)
                     onInputBlurred: field => keyboardDock.clearTarget(field)
+                }
+            }
+        }
+        Item {
+            id: systemViewport
+            anchors.fill: parent
+            clip: true
+            enabled: win.activeFn === "system"
+
+            Item {
+                id: systemStage
+                width: systemViewport.width
+                height: systemViewport.height
+                x: systemSlide * systemViewport.width
+                property real systemSlide: win.activeFn === "system" ? 0 : 1
+                Behavior on systemSlide {
+                    NumberAnimation { duration: 420; easing.type: Easing.InOutCubic }
+                }
+                LcarsSystem {
+                    anchors.fill: parent
+                    anchors.margins: LcarsUi.u(12)
+                    open: win.activeFn === "system"
+                    cpuPct: win.cpuPct
+                    memUsedKb: win.memUsedKb
+                    memTotalKb: win.memTotalKb
+                    diskUsedKb: win.dskUsedKb
+                    diskTotalKb: win.dskTotalKb
+                    volumePct: win.volumePct
+                    volumeMuted: win.muted
+                    netName: win.netIface
+                    netKbps: win.netKbps
+                    onSetOutputVolume: value => win.audio(["set", String(value)])
+                    onToggleOutputMute: win.audio(["toggle-mute"])
+                    onOpenNetwork: win.activeFn = "network"
+                    onTestRedAlert: win.triggerRedAlert("TEST RED ALERT")
                 }
             }
         }
@@ -977,6 +1098,8 @@ Item {
                     anchors.fill: parent
                     anchors.margins: LcarsUi.u(12)
                     open: win.activeFn === "launch" || launchStage.x < launchViewport.width - 0.5
+                    onSearchStarted: soundBoard.installingStarted()
+                    onInstallCompleted: soundBoard.transfer()
                     onLaunched: win.resetMode()
                     onInputFocused: (field, label) => keyboardDock.show(field, label)
                     onInputBlurred: field => keyboardDock.clearTarget(field)
@@ -988,7 +1111,7 @@ Item {
     Item {
         id: arrangeOverlay
         anchors.fill: parent
-        z: 2000
+        z: 4000
         visible: win.desktopMode && (win.arrangeMode || !!win.nativeDrag)
             && !win.captureAppArea
             && !win.authenticationOpen
@@ -1007,54 +1130,47 @@ Item {
             y: box[1] + (zone === "bottom" ? box[3] / 2 : 0)
             width: box[2] * (zone === "left" || zone === "right" ? 0.5 : 1)
             height: box[3] * (zone === "top" || zone === "bottom" ? 0.5 : 1)
-            color: Qt.rgba(1, 0.8, 0, 0.25)
+            color: Qt.rgba(1, 0.8, 0, 0.7)
             border.color: LcarsUi.gold
             border.width: Math.max(3, LcarsUi.u(4))
             radius: LcarsUi.u(12)
-            readonly property real iconSize: Math.min(LcarsUi.u(165), width * 0.42, height * 0.45)
+            readonly property real iconSize: Math.min(LcarsUi.u(138), width * 0.43, height * 0.53)
             Accessible.role: Accessible.StaticText
             Accessible.name: zone === "center" ? "Swap windows"
                 : "Place window " + zone
 
-            Image {
+            Text {
                 anchors.centerIn: parent
-                width: dropPreview.iconSize
-                height: width
-                source: Qt.resolvedUrl("assets/arrange-arrow.png")
-                fillMode: Image.PreserveAspectFit
-                smooth: true
-                mipmap: true
                 visible: dropPreview.zone !== "center"
-                rotation: dropPreview.zone === "left" ? 180
-                    : dropPreview.zone === "top" ? -90
-                    : dropPreview.zone === "bottom" ? 90 : 0
+                text: "\uf077"
+                font.family: "Font Awesome 7 Free Solid"
+                font.pixelSize: Math.round(dropPreview.iconSize * 0.67)
+                color: LcarsUi.black
+                rotation: dropPreview.zone === "right" ? 90
+                    : dropPreview.zone === "bottom" ? 180
+                    : dropPreview.zone === "left" ? 270 : 0
             }
 
             Item {
                 anchors.centerIn: parent
-                width: dropPreview.iconSize * 2.05
-                height: dropPreview.iconSize * 1.25
+                width: dropPreview.iconSize * 1.35
+                height: dropPreview.iconSize
                 visible: dropPreview.zone === "center"
-                Image {
-                    x: parent.width - width
-                    y: 0
-                    width: dropPreview.iconSize
-                    height: width
-                    source: Qt.resolvedUrl("assets/arrange-arrow.png")
-                    fillMode: Image.PreserveAspectFit
-                    smooth: true
-                    mipmap: true
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: parent.height * 0.05
+                    text: "\uf054"
+                    font.family: "Font Awesome 7 Free Solid"
+                    font.pixelSize: Math.round(dropPreview.iconSize * 0.49)
+                    color: LcarsUi.black
                 }
-                Image {
-                    x: 0
-                    y: parent.height - height
-                    width: dropPreview.iconSize
-                    height: width
-                    source: Qt.resolvedUrl("assets/arrange-arrow.png")
-                    fillMode: Image.PreserveAspectFit
-                    smooth: true
-                    mipmap: true
-                    rotation: 180
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: parent.height * 0.49
+                    text: "\uf053"
+                    font.family: "Font Awesome 7 Free Solid"
+                    font.pixelSize: Math.round(dropPreview.iconSize * 0.49)
+                    color: LcarsUi.black
                 }
             }
         }
@@ -1317,7 +1433,7 @@ Item {
             width: LcarsUi.u(win.edge - win.m)
             height: LcarsUi.u(win.dateElbowH)
             corner: "bottomLeft"
-            color: LcarsUi.lilac
+            color: win.redAlertActive ? win.alertRed : LcarsUi.lilac
             barThickness: LcarsUi.u(win.dateArmThick)
             columnThickness: LcarsUi.u(win.railW - win.m)
             outerRadius: LcarsUi.u(win.dateArmThick)
@@ -1330,7 +1446,7 @@ Item {
             y: LcarsUi.u(win.m)
             width: LcarsUi.u(win.railW - win.m)
             height: LcarsUi.u(win.dateCapH)
-            color: LcarsUi.lilac
+            color: win.redAlertActive ? win.alertRed : LcarsUi.lilac
             radiusTL: LcarsUi.u(30)
         }
 
@@ -1357,7 +1473,7 @@ Item {
             // shrinks to a single line, which is most of the remaining height.
             LcarsLabel {
                 text: "DATE"
-                color: LcarsUi.ink
+                color: win.redAlertActive ? win.alertRed : LcarsUi.ink
                 size: 16
                 height: LcarsUi.u(20 * win.expand)
                 opacity: win.expandedDetailOpacity
@@ -1366,7 +1482,7 @@ Item {
             // as different kinds of readout rather than two lines of the same one.
             LcarsLabel {
                 text: win.stardate
-                color: LcarsUi.plum
+                color: win.redAlertActive ? win.alertRed : LcarsUi.plum
                 weight: Font.Light
                 size: 28
                 height: LcarsUi.u(34 * win.expand)
@@ -1374,7 +1490,7 @@ Item {
             }
             LcarsLabel {
                 text: win.earthDate
-                color: LcarsUi.ink
+                color: win.redAlertActive ? win.alertRed : LcarsUi.ink
                 size: 24
                 height: LcarsUi.u(30)
             }
@@ -1516,6 +1632,7 @@ Item {
             rowSpacing: 6
             colWidths: [130, 140, 88, 110, 110, 110, 110, 110, 110, 110]
             colDigits: [4, 7, 2, 4, 4, 4, 4, 4, 4, 4]
+            textColor: win.redAlertActive ? win.alertRed : LcarsUi.amber
         }
 
         // ---- ACCESS title ------------------------------------------------------
@@ -1538,7 +1655,7 @@ Item {
                 width: parent.width - x
                 height: LcarsUi.u(win.lerp(62, 38))
                 text: win.modeTitle
-                color: LcarsUi.orange
+                color: win.redAlertActive ? (win.redAlertWhite ? LcarsUi.shade : win.alertRed) : LcarsUi.orange
                 size: win.lerp(36, 34)
                 horizontalAlignment: Text.AlignLeft
                 fit: true
@@ -1549,7 +1666,7 @@ Item {
                 width: parent.width
                 height: LcarsUi.u(24)
                 text: win.hostName
-                color: LcarsUi.sky
+                color: win.redAlertActive ? win.alertRed : LcarsUi.sky
                 size: 25
                 caps: false
                 horizontalAlignment: Text.AlignLeft
@@ -1569,7 +1686,7 @@ Item {
             height: LcarsUi.u(win.capsuleH)
             label: "CPU"
             value: win.cpuPct + "%"
-            color: LcarsUi.violet
+            color: win.redAlertActive ? win.alertRed : LcarsUi.violet
             labelColor: LcarsUi.shade
             valueColor: LcarsUi.shade
             labelSize: 17
@@ -1584,7 +1701,7 @@ Item {
             height: LcarsUi.u(win.capsuleH)
             label: "MEM"
             value: win.memShowPercent ? win.memPct + "%" : win.memText
-            color: LcarsUi.pink
+            color: win.redAlertActive ? win.alertRed : LcarsUi.pink
             labelColor: LcarsUi.shade
             valueColor: LcarsUi.shade
             labelSize: 17
@@ -1601,7 +1718,7 @@ Item {
             onClicked: networkMenu.show()
             label: "NET"
             value: win.netText
-            color: LcarsUi.peach
+            color: win.redAlertActive ? win.alertRed : LcarsUi.peach
             labelColor: LcarsUi.shade
             valueColor: LcarsUi.shade
             labelSize: 17
@@ -1616,7 +1733,7 @@ Item {
             height: LcarsUi.u(win.capsuleH)
             label: "DSK"
             value: win.dskShowPercent ? win.dskPct + "%" : win.dskText
-            color: LcarsUi.violet
+            color: win.redAlertActive ? win.alertRed : LcarsUi.violet
             labelColor: LcarsUi.shade
             valueColor: LcarsUi.shade
             labelSize: 17
@@ -1637,9 +1754,10 @@ Item {
     Item {
         id: topBand
         x: 0
-        y: LcarsUi.u(win.bandTop)
         width: win.width
         height: LcarsUi.u(win.elbowH)
+        readonly property real armLift: 0
+        y: LcarsUi.u(win.bandTop)
 
         LcarsElbow {
             id: bandElbow
@@ -1648,7 +1766,7 @@ Item {
             width: LcarsUi.u(win.elbowArmLen)
             height: LcarsUi.u(win.elbowH)
             corner: "topLeft"
-            color: win.commandColor
+            color: win.redAlertActive ? win.alertRed : win.commandColor
             barThickness: LcarsUi.u(win.elbowArm)
             columnThickness: LcarsUi.u(win.railW)
             outerRadius: LcarsUi.u(win.r)
@@ -1677,7 +1795,7 @@ Item {
 
         MouseArea {
             objectName: "commandReset"
-            width: LcarsUi.u(win.railW)
+            width: Math.max(LcarsUi.u(win.railW), LcarsUi.u(78))
             height: topBand.height
             cursorShape: Qt.PointingHandCursor
             onClicked: win.resetMode()
@@ -1693,10 +1811,10 @@ Item {
 
             delegate: LcarsStrip {
                 x: win.bandSegStart + index * (win.bandSegW + LcarsUi.u(win.bandGap))
-                y: 0
+                y: topBand.armLift
                 width: win.bandSegW
                 height: LcarsUi.u(win.bandThick)
-                color: win.themed(win.armColors[index])
+                color: win.redAlertActive ? win.alertRed : win.themed(win.armColors[index])
             }
         }
 
@@ -1704,28 +1822,33 @@ Item {
             id: arrangeSegment
             x: win.bandSegStart + (win.armColors.length - 1)
                 * (win.bandSegW + LcarsUi.u(win.bandGap))
-            y: 0
+            y: topBand.armLift
             width: win.bandSegW
             height: LcarsUi.u(win.elbowArm)
             LcarsStrip {
                 anchors.fill: parent
-                color: win.dragMode ? LcarsUi.green
+                color: win.redAlertActive ? win.alertRed : win.dragMode ? LcarsUi.green
                     : win.arrangeMode ? LcarsUi.gold
                     : win.themed(win.armColors[win.armColors.length - 1])
             }
             Text {
-                anchors.centerIn: parent
+                width: parent.width
+                anchors.verticalCenter: parent.verticalCenter
                 text: win.dragMode ? "\uf255" : "\uf256"
                 color: LcarsUi.black
                 font.family: "Font Awesome 7 Free Solid"
                 font.pixelSize: Math.round(LcarsUi.u(33))
+                horizontalAlignment: Text.AlignHCenter
             }
             MouseArea {
                 anchors.fill: parent
                 enabled: win.desktopMode
                 cursorShape: Qt.PointingHandCursor
                 property bool held: false
-                onPressed: held = false
+                onPressed: {
+                    held = false
+                    win.touchWindowControl()
+                }
                 onPressAndHold: {
                     held = true
                     win.dragMode = false
@@ -1768,20 +1891,20 @@ Item {
                 radiusTR: height / 2
                 radiusBL: height / 2
                 radiusBR: height / 2
-                color: LcarsUi.lilac
+                color: win.redAlertActive ? win.alertRed : LcarsUi.lilac
             }
 
             Rectangle {
                 id: workspaceCapsule
                 objectName: "workspaceCapsule"
-                width: Math.min(parent.width, LcarsUi.u(830))
+                width: Math.max(0, Math.min(parent.width - LcarsUi.u(82), LcarsUi.u(830)))
+                x: (parent.width - width - LcarsUi.u(82)) / 2
                 height: LcarsUi.u(48)
-                anchors.horizontalCenter: parent.horizontalCenter
                 anchors.verticalCenter: parent.verticalCenter
                 radius: height / 2
                 color: LcarsUi.black
                 border.width: Math.max(2, LcarsUi.u(4))
-                border.color: LcarsUi.lilac
+                border.color: win.redAlertActive ? win.alertRed : LcarsUi.lilac
 
                 Row {
                     anchors.fill: parent
@@ -1800,7 +1923,8 @@ Item {
                             Rectangle {
                                 anchors.fill: parent
                                 radius: height / 2
-                                color: win.dropWorkspace === workspaceTab.workspaceNumber
+                color: win.redAlertActive ? win.alertRed
+                    : win.dropWorkspace === workspaceTab.workspaceNumber
                                     || (win.nativeDrag && win.nativeDrag.workspace === workspaceTab.workspaceNumber)
                                     ? LcarsUi.peach : LcarsUi.gold
                                 visible: workspaceTab.selected
@@ -1943,7 +2067,7 @@ Item {
             width: LcarsUi.u(win.elbowArmLen)
             height: LcarsUi.u(win.bottomElbowH)
             corner: "bottomLeft"
-            color: win.lcarsColor
+            color: win.redAlertActive ? win.alertRed : win.lcarsColor
             barThickness: LcarsUi.u(win.bottomThick)
             columnThickness: LcarsUi.u(win.railW)
             outerRadius: LcarsUi.u(win.r)
@@ -1973,12 +2097,14 @@ Item {
             y: bottomBand.height - LcarsUi.u(win.bottomThick)
             width: win.width - x - LcarsUi.u(win.m)
             height: LcarsUi.u(win.bottomThick)
-            color: win.lcarsColor
+            color: win.redAlertActive ? win.alertRed : win.lcarsColor
         }
     }
 
     LcarsNetworkMenu {
         id: networkMenu
+        onScanStarted: soundBoard.installingStarted()
+        onPingStarted: soundBoard.ping()
         anchors.fill: parent
         telemetryActive: headerReadout.visible && win.activeFn !== "network"
         reservedBottom: Math.max(0, win.height - keyboardDock.coveredTop)
@@ -1996,12 +2122,14 @@ Item {
                 }
             } else {
                 keyboardDock.clearTarget(networkMenu.passwordField)
+                keyboardDock.clearTarget(networkMenu.pingField)
             }
         }
     }
 
     LcarsNotificationMenu {
         id: notificationMenu
+        onArrived: soundBoard.notification()
         anchors.fill: parent
         z: 2100
         originY: helloBar.y + helloBar.height
@@ -2017,12 +2145,13 @@ Item {
 
     LcarsKeyboardDock {
         id: keyboardDock
+        onKeyActivated: key => soundBoard.key()
         objectName: "keyboardDock"
         anchors.fill: parent
         z: 3000
         contentLeft: appArea.x
         contentWidth: appArea.width
-        frameColor: win.lcarsColor
+        frameColor: win.redAlertActive ? win.alertRed : win.lcarsColor
         minimumTop: LcarsUi.u(win.minimumKeyboardTop)
         externalTarget: win.appInputAvailable
         onExternalKey: (key, special) => {
@@ -2038,6 +2167,12 @@ Item {
                 close()
             } else if (target === networkScreen.passwordField) {
                 networkScreen.connectSelected()
+                close()
+            } else if (target === networkMenu.pingField) {
+                networkMenu.startPing()
+                close()
+            } else if (target === networkScreen.pingField) {
+                networkScreen.startPing()
                 close()
             } else if (win.fileBrowser && target === win.fileBrowser.filterField) {
                 win.fileBrowser.focusColumn(0)
@@ -2102,5 +2237,6 @@ Item {
             ? "Keyboard drag handle; tap to close or drag to reposition"
             : "Keyboard handle; tap or swipe up to open"
     }
+
 
 }

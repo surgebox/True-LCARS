@@ -6,6 +6,11 @@ import Quickshell.Wayland
 // Full-screen desktop chrome. APP is a transparent input hole over normal
 // Hyprland windows; the controller keeps those windows inside the hole.
 ShellRoot {
+    // Reloading the full-screen layer surface can invalidate app input and
+    // crash Wayland Chrome. Keep the login session stable while editing files;
+    // run.sh's separate windowed preview still hot-reloads for development.
+    Component.onCompleted: Quickshell.watchFiles = false
+
     IntroScreen { }
 
     // Keep the wallpaper beneath normal app windows and the LCARS chrome.
@@ -15,10 +20,19 @@ ShellRoot {
         exclusiveZone: 0
         color: "black"
 
-        Image {
+        Item {
             anchors.fill: parent
-            source: Qt.resolvedUrl("assets/lcars-wallpaper.png")
-            fillMode: Image.PreserveAspectCrop
+            clip: true
+            Image {
+                readonly property real coverScale: sourceSize.width > 0 && sourceSize.height > 0
+                    ? Math.max(parent.width / sourceSize.width, parent.height / sourceSize.height) : 1
+                width: sourceSize.width * coverScale
+                height: sourceSize.height * coverScale
+                x: content.appAreaX + content.appAreaWidth / 2 - width / 2
+                y: content.appAreaY + content.appAreaHeight / 2 - height / 2
+                source: Qt.resolvedUrl("assets/lcars-wallpaper.png")
+                fillMode: Image.Stretch
+            }
         }
     }
 

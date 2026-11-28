@@ -105,6 +105,11 @@ desktop mode supports one LCARS panel and needs testing with multiple monitors.
 ./dev/check.sh           qmllint, without opening a window
 ```
 
+The installed full-screen LCARS session disables Quickshell's automatic QML
+reloads. Reloading its layer surface disrupted input and Chrome during live
+editing; use `./run.sh` for a hot-reloading preview, or restart the shell after
+deliberate desktop changes.
+
 `dev/shot.sh` **reuses a running layout window** if there is one - it does not
 launch a second instance, which would knock the running window out of
 fullscreen and fight it for the screen. `LCARS_SHOT_NEW=1` forces a throwaway
@@ -129,22 +134,30 @@ view slides in from the right. File rows, the filter, and preview actions use
 large touch targets. Selecting a file shows its preview at the right. Navigation stays
 in memory when switching rail buttons. LCARS chrome surrounds readable filenames
 and document text, with an elbow frame around each directory column and the preview.
+Rows use distinct folder, text, video, image, audio, PDF, code, archive, office,
+application, and fallback file icons and type labels.
 The column/preview arrangement is inspired by
 [Strata](https://github.com/lgse/strata); this implementation is independent.
 
 The header title displays the current mode in both condensed and expanded
 states; condensed CPU/MEM/NET/DSK pills sit against the right margin. Selecting
-Archives replaces the side rail with large Back, Forward, Up, Home, Root, Refresh,
-Hidden, and Main controls. Unavailable actions dim, Hidden shows its toggle state,
-and Main returns to the default rail.
+Archives replaces the side rail with Up, Home, Rename, Delete, Trash, and Hidden
+controls, in that order. Rename and Delete are available after selecting a normal
+file or folder. Trash opens the system Trash, and Hidden is the last control.
+Unavailable actions dim; Trash and Hidden show their active states.
 Press COMMAND or LCARS to return to the default mode menu. The browser's path
 field is the dominant control in the Archives toolbar; Ctrl+L focuses it.
 There is no separate file-viewer title bar or navigation toolbar.
 
-Search matches names in the displayed columns. The viewer reads files;
+Search matches names in the displayed columns. The viewer previews files;
 opening in the default application is an
 explicit button, double-click, or Enter on a file. Opening a file returns to MAIN
-so the application window is visible. The browser has no file-editing actions.
+so the application window is visible. Hold a file or folder row, press F2, or
+tap **Rename** on the left rail to edit its name directly in the column. Enter or
+leaving the field saves the name; Escape cancels. **Delete** asks for confirmation
+before moving the selected item to the system Trash. The **Restore** action appears
+only in the Trash viewer and returns an item to its original location. An existing
+filename is never overwritten.
 
 | Key | Action |
 | --- | --- |
@@ -156,6 +169,8 @@ so the application window is visible. The browser has no file-editing actions.
 | Alt+Left / Alt+Right | Navigation history |
 | Ctrl+H | Toggle hidden entries |
 | F5 | Refresh directory contents and selected preview |
+| F2 | Rename the selected file or folder in place |
+| Delete | Confirm moving the selected item to Trash |
 
 Previews include images, selectable text/source, rendered Markdown, paginated
 PDFs, and audio/video with explicit playback and seeking. Text is limited to
@@ -531,7 +546,6 @@ is the longer form printed in the COMMAND block once that function is active:
 | ARCHIVES | `archive` | FILE ARCHIVE |
 | NETWORK | `network` | NETWORK |
 | LAUNCH | `launch` | APP LAUNCHER |
-| COMMS | `comms` | COMMS |
 | MAIN | `home` | MAIN DISPLAY |
 
 **LAUNCH** opens on **My Apps**, showing pinned apps first and then apps opened

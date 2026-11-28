@@ -27,6 +27,7 @@ FocusScope {
     property var deadlines: ({})
     property int nextKey: 0
     property bool historyLoaded: false
+    signal arrived()
     visible: open || reveal > 0 || showBanner
     enabled: open
     z: 1900
@@ -89,6 +90,7 @@ FocusScope {
             }
             return
         }
+        arrived()
         notification.tracked = true
         liveRefs[key] = notification
         if (notification.urgency !== NotificationUrgency.Critical) {
@@ -231,7 +233,7 @@ FocusScope {
                 elide: Text.ElideRight
                 caps: false
                 size: 26
-                color: LcarsUi.ink
+                color: LcarsUi.ice
             }
         }
     }
@@ -435,16 +437,33 @@ FocusScope {
                             x: parent.width - LcarsUi.u(35); y: 0
                             width: LcarsUi.u(35); height: LcarsUi.u(35)
                             radius: height / 2
-                            color: LcarsUi.mauve
-                            LcarsLabel {
-                                anchors.fill: parent
-                                text: "×"; size: 24; color: LcarsUi.shade
-                                horizontalAlignment: Text.AlignHCenter
+                            color: LcarsUi.red
+                            // Draw the cross geometrically: Antonio's × glyph sits low
+                            // even when its text box is vertically centered.
+                            Item {
+                                anchors.centerIn: parent
+                                width: LcarsUi.u(17); height: width
+                                Rectangle {
+                                    anchors.centerIn: parent
+                                    width: parent.width; height: LcarsUi.u(3)
+                                    radius: height / 2
+                                    rotation: 45
+                                    color: LcarsUi.shade
+                                }
+                                Rectangle {
+                                    anchors.centerIn: parent
+                                    width: parent.width; height: LcarsUi.u(3)
+                                    radius: height / 2
+                                    rotation: -45
+                                    color: LcarsUi.shade
+                                }
                             }
                             MouseArea {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: root.dismiss(message.modelData.key)
+                                Accessible.role: Accessible.Button
+                                Accessible.name: "Dismiss notification"
                             }
                         }
                     }

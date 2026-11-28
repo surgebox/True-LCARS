@@ -8,6 +8,7 @@ Item {
 
     property var target: null
     property string targetLabel: ""
+    property bool keyboardAutoPull: true
     property bool externalTarget: false
     property color frameColor: LcarsUi.mauve
     property bool shifted: false
@@ -33,6 +34,7 @@ Item {
     signal enterPressed()
     signal keyActivated(string key)
     signal externalKey(string key, bool special)
+    signal autoPullToggled()
 
     implicitWidth: LcarsUi.u(1640)
     implicitHeight: LcarsUi.u(348)
@@ -118,6 +120,29 @@ Item {
         x: LcarsUi.u(418); y: 0
         width: Math.max(0, root.width - LcarsUi.u(836)); height: LcarsUi.u(42)
         color: root.frameColor
+    }
+    Rectangle {
+        z: 20
+        x: LcarsUi.u(410); y: LcarsUi.u(4)
+        width: LcarsUi.u(150); height: LcarsUi.u(34)
+        radius: height / 2
+        color: root.keyboardAutoPull ? LcarsUi.gold : LcarsUi.red
+        border.color: LcarsUi.ink; border.width: LcarsUi.u(1)
+        Row {
+            anchors.centerIn: parent; spacing: LcarsUi.u(5)
+            Text { text: "\uf11c"; color: LcarsUi.ink; font.family: "Font Awesome 7 Free Solid"; font.pixelSize: LcarsUi.u(14) }
+            LcarsLabel { text: root.keyboardAutoPull ? "VIRTUAL" : "PHYSICAL"; size: 12; color: LcarsUi.ink }
+        }
+        MouseArea {
+            anchors.fill: parent
+            z: 21
+            acceptedButtons: Qt.LeftButton
+            cursorShape: Qt.PointingHandCursor
+            onPressed: mouse => mouse.accepted = true
+            onClicked: root.autoPullToggled()
+        }
+        Accessible.role: Accessible.Button
+        Accessible.name: root.keyboardAutoPull ? "Disable automatic keyboard pull-up" : "Enable automatic keyboard pull-up"
     }
     LcarsElbow {
         x: root.width - LcarsUi.u(420); y: 0

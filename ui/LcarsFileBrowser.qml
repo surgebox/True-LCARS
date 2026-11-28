@@ -14,23 +14,132 @@ Rectangle {
     property string homePath: ""
     property string selectedPath: ""
     property string serviceError: ""
+    property string actionError: ""
+    property string actionStatus: ""
+    property var pendingMutation: null
+    property var pendingTrash: null
     property int nextId: 0
     property int previewId: -1
     property var history: []
     property int historyIndex: -1
     property bool ready: false
     readonly property string currentPath: columns.length ? columns[columns.length - 1].path : ""
+    readonly property bool inTrash: currentPath === "trash:///"
+    readonly property bool canRename: ready && !inTrash && !pendingMutation && !!selectedPath && !!entryFor(selectedPath)
+    readonly property bool canDelete: canRename
+    readonly property bool canRestore: ready && inTrash && !pendingMutation && !!selectedPath && !!entryFor(selectedPath)
     readonly property bool canGoBack: ready && historyIndex > 0
     readonly property bool canGoForward: ready && historyIndex + 1 < history.length
-    readonly property bool canGoUp: ready && currentPath !== "" && currentPath !== "/"
+    readonly property bool canGoUp: ready && currentPath !== "" && currentPath !== "/" && !inTrash
     readonly property real gap: LcarsUi.u(10)
     readonly property real previewWidth: Math.min(width * (columns.length < 2 ? 0.49 : 0.36),
         Math.max(LcarsUi.u(280), width - LcarsUi.u(330)))
 
-    function send(op, path, page) {
+    function send(op, path, page, extra) {
         const id = ++nextId
-        service.write(JSON.stringify({id: id, op: op, path: path, hidden: showHidden, page: page || 1}) + "\n")
+        service.write(JSON.stringify(Object.assign(
+            {id: id, op: op, path: path, hidden: showHidden, page: page || 1}, extra || {})) + "\n")
         return id
+    }
+    function atOrInside(path, ancestor) {
+        return path === ancestor || path.startsWith(ancestor + "/")
+    }
+    function replacedPath(path, oldPath, newPath) {
+        return atOrInside(path, oldPath) ? newPath + path.slice(oldPath.length) : path
+    }
+    function entryFor(path) {
+        for (const column of columns) {
+            const entry = (column.entries || []).find(item => item.path === path)
+            if (entry) return entry
+        }
+        return null
+    }
+    function beginRename(path) {
+        if (!ready || inTrash || pendingMutation) return
+        revealTimer.stop()
+        const index = columns.findIndex(column => (column.entries || []).some(
+            entry => entry.path === path))
+        if (index < 0) return
+        const copy = columns.slice()
+        copy[index] = Object.assign({}, copy[index], {selected: path})
+        columns = copy
+        inspect(path)
+        const column = columnRepeater.itemAt(index) as LcarsFileColumn
+        if (!column) return
+        columnScroll.contentX = Math.max(0, Math.min(
+            columnScroll.contentWidth - columnScroll.width, column.x))
+        column.editEntry(path)
+    }
+    function renameEntry(entry, name) {
+        if (inTrash || pendingMutation || name === entry.name) return
+        actionError = ""
+        pendingMutation = {op: "rename", path: entry.path,
+            id: send("rename", entry.path, 1, {name: name})}
+    }
+    function confirmTrash() {
+        if (!canDelete || pendingMutation) return
+        const entry = entryFor(selectedPath)
+        if (entry) pendingTrash = {path: entry.path, name: entry.name,
+            directory: entry.directory}
+    }
+    function trashConfirmed() {
+        if (!pendingTrash || pendingMutation) return
+        const item = pendingTrash
+        pendingTrash = null
+        actionError = ""
+        pendingMutation = {op: "trash", path: item.path,
+            id: send("trash", item.path)}
+    }
+    function openTrash() { navigate("trash:///") }
+    function restoreSelected() {
+        if (!canRestore || pendingMutation) return
+        actionError = ""
+        pendingMutation = {op: "restore", path: selectedPath,
+            id: send("restore", selectedPath)}
+    }
+    function mutationResult(message) {
+        const mutation = pendingMutation
+        if (!mutation || message.id !== mutation.id) return
+        pendingMutation = null
+        if (message.error) {
+            actionError = message.error
+            return
+        }
+        actionError = ""
+        fileChanged()
+        if (mutation.op === "restore") {
+            previewId = -1
+            preview = ({})
+            previewLoading = false
+            selectedPath = ""
+            actionStatus = "RESTORED TO " + (message.restoredPath || "ORIGINAL LOCATION")
+        } else if (mutation.op === "rename") {
+            const oldPath = mutation.path
+            const newPath = message.newPath
+            columns = columns.map(column => Object.assign({}, column, {
+                path: replacedPath(column.path, oldPath, newPath),
+                selected: replacedPath(column.selected || "", oldPath, newPath)}))
+            history = history.map(path => replacedPath(path, oldPath, newPath))
+            selectedPath = replacedPath(selectedPath, oldPath, newPath)
+            actionStatus = "RENAMED TO " + newPath.split("/").pop()
+        } else {
+            const removed = mutation.path
+            const parent = removed.substring(0, removed.lastIndexOf("/")) || "/"
+            previewId = -1
+            preview = ({})
+            previewLoading = false
+            selectedPath = ""
+            history = history.filter(path => !atOrInside(path, removed))
+            historyIndex = Math.min(historyIndex, history.length - 1)
+            columns = columns.filter(column => !atOrInside(column.path, removed)).map(
+                column => Object.assign({}, column, {selected: atOrInside(
+                    column.selected || "", removed) ? "" : column.selected}))
+            if (!columns.length) columns = [makeColumn(parent)]
+            record(currentPath)
+            actionStatus = "MOVED TO TRASH"
+        }
+        statusTimer.restart()
+        refresh()
     }
     function record(path) {
         if (historyIndex >= 0 && history[historyIndex] === path) return
@@ -40,7 +149,8 @@ Rectangle {
         historyIndex = copy.length - 1
     }
     function makeColumn(path) {
-        return {path: path, name: path.split("/").pop() || "/", entries: [], selected: "", loading: true,
+        return {path: path, name: path === "trash:///" ? "TRASH" : (path.split("/").pop() || "/"),
+                entries: [], selected: "", loading: true,
                 request: send("list", path)}
     }
     function navigate(path, remember) {
@@ -69,7 +179,7 @@ Rectangle {
         if (!directoryPath.activeFocus) directoryPath.text = currentPath
     }
     function up() {
-        if (!currentPath || currentPath === "/") return
+        if (!currentPath || currentPath === "/" || inTrash) return
         const path = currentPath.substring(0, currentPath.lastIndexOf("/")) || "/"
         if (columns.length > 1) {
             columns = columns.slice(0, -1)
@@ -116,6 +226,7 @@ Rectangle {
         if (column) column.focusList()
     }
     function openFile(entry) {
+        if (inTrash) return
         // Build a file URL without treating filename characters as URI syntax.
         openFileUrl("file://" + entry.path.split("/").map(encodeURIComponent).join("/"))
     }
@@ -129,15 +240,17 @@ Rectangle {
         if (selectedPath) inspect(selectedPath)
     }
     function receive(message) {
+        if (!homePath && message.home) homePath = message.home
         if (message.op === "list") {
             const index = columns.findIndex(c => c.request === message.id)
             if (index < 0) return
             const copy = columns.slice()
             copy[index] = Object.assign({}, copy[index], message, {loading: false,
-                name: message.path.split("/").pop() || "/"})
+                name: message.path === "trash:///" ? "TRASH" : (message.path.split("/").pop() || "/")})
             columns = copy
-            if (!homePath) homePath = message.path
             revealTimer.restart()
+        } else if (message.op === "rename" || message.op === "trash" || message.op === "restore") {
+            mutationResult(message)
         } else if (message.id === previewId) {
             preview = message
             previewLoading = false
@@ -166,6 +279,7 @@ Rectangle {
     signal inputFocused(var field, string label)
     signal inputBlurred(var field)
     signal openedExternally()
+    signal fileChanged()
     readonly property var filterField: nameFilter
     readonly property var locationField: directoryPath
     Shortcut { sequence: "Ctrl+L"; enabled: root.visible; onActivated: root.focusLocation() }
@@ -174,8 +288,11 @@ Rectangle {
     Shortcut { sequence: "Alt+Right"; enabled: root.visible && root.canGoForward; onActivated: root.goForward() }
     Shortcut { sequence: "Ctrl+H"; enabled: root.visible; onActivated: root.toggleHidden() }
     Shortcut { sequence: "F5"; enabled: root.visible; onActivated: root.refresh() }
+    Shortcut { sequence: "F2"; enabled: root.visible && root.canRename; onActivated: root.beginRename(root.selectedPath) }
+    Shortcut { sequence: "Delete"; enabled: root.visible && root.canDelete; onActivated: root.confirmTrash() }
 
     Timer { id: revealTimer; interval: 310; onTriggered: root.revealLast() }
+    Timer { id: statusTimer; interval: 4500; onTriggered: root.actionStatus = "" }
 
     Rectangle {
         id: toolbar
@@ -292,6 +409,10 @@ Rectangle {
                     filter: nameFilter.text
                     onChosen: entry => root.choose(index, entry)
                     onOpenFile: entry => root.openFile(entry)
+                    onEditRequested: entry => root.beginRename(entry.path)
+                    onRenameRequested: (entry, name) => root.renameEntry(entry, name)
+                    onInputFocused: (field, label) => root.inputFocused(field, label)
+                    onInputBlurred: field => root.inputBlurred(field)
                     onMoveFocus: direction => root.focusColumn(index + direction)
                 }
             }
@@ -304,14 +425,16 @@ Rectangle {
         Behavior on width { NumberAnimation { duration: 270; easing.type: Easing.InOutQuad } }
         file: root.preview
         loading: root.previewLoading
+        trashView: root.inTrash
         browserVisible: root.visible
         onPageRequested: page => root.inspect(root.selectedPath, page)
         onOpenRequested: root.openFileUrl(root.preview.url)
+        onRestoreRequested: root.restoreSelected()
     }
     Rectangle {
         id: footer
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-        height: LcarsUi.u(root.serviceError ? 56 : 42)
+        height: LcarsUi.u(root.serviceError || root.actionError ? 56 : 42)
         color: "#17121a"
         Rectangle { width: parent.width; height: LcarsUi.u(3); color: LcarsUi.rust }
         LcarsFileAction {
@@ -324,9 +447,66 @@ Rectangle {
             x: root.serviceError ? LcarsUi.u(160) : LcarsUi.u(16)
             anchors.verticalCenter: parent.verticalCenter
             width: parent.width - x - LcarsUi.u(16)
-            text: root.serviceError || (root.columns.length + " COLUMNS   /   TAP A FOLDER TO EXPAND   /   TAP A FILE TO PREVIEW   /   SWIPE TO SCROLL")
-            color: root.serviceError ? LcarsUi.salmon : LcarsUi.mauve
+            text: root.serviceError || root.actionError || root.actionStatus
+                || (root.inTrash ? "TRASH   /   SELECT AN ITEM TO RESTORE"
+                    : root.columns.length + " COLUMNS   /   TAP A FOLDER TO EXPAND   /   TAP A FILE TO PREVIEW   /   HOLD TO RENAME")
+            color: root.serviceError || root.actionError ? LcarsUi.salmon : LcarsUi.mauve
             size: 18; fit: true
+        }
+    }
+    Rectangle {
+        id: trashOverlay
+        anchors.fill: parent
+        z: 100
+        visible: !!root.pendingTrash
+        color: Qt.rgba(0, 0, 0, 0.78)
+        MouseArea { anchors.fill: parent }
+        Rectangle {
+            anchors.centerIn: parent
+            width: Math.min(parent.width - LcarsUi.u(36), LcarsUi.u(660))
+            height: LcarsUi.u(255)
+            color: LcarsUi.black
+            border.color: LcarsUi.salmon
+            border.width: Math.max(2, LcarsUi.u(3))
+            radius: LcarsUi.u(18)
+            LcarsLabel {
+                x: LcarsUi.u(23); y: LcarsUi.u(15)
+                width: parent.width - LcarsUi.u(46); height: LcarsUi.u(42)
+                text: "MOVE TO TRASH?"
+                color: LcarsUi.salmon; size: 32
+            }
+            Text {
+                x: LcarsUi.u(23); y: LcarsUi.u(67)
+                width: parent.width - LcarsUi.u(46); height: LcarsUi.u(42)
+                text: root.pendingTrash ? root.pendingTrash.name : ""
+                color: LcarsUi.honey
+                font.family: "sans-serif"
+                font.pixelSize: LcarsUi.u(25)
+                elide: Text.ElideMiddle
+                verticalAlignment: Text.AlignVCenter
+            }
+            LcarsLabel {
+                x: LcarsUi.u(23); y: LcarsUi.u(119)
+                width: parent.width - LcarsUi.u(46); height: LcarsUi.u(36)
+                text: "YOU CAN RESTORE IT FROM TRASH"
+                color: LcarsUi.mauve; size: 20
+            }
+            Row {
+                anchors.right: parent.right
+                anchors.rightMargin: LcarsUi.u(22)
+                y: parent.height - LcarsUi.u(68)
+                spacing: LcarsUi.u(11)
+                LcarsFileAction {
+                    width: LcarsUi.u(124); height: LcarsUi.u(48)
+                    text: "CANCEL"
+                    onClicked: root.pendingTrash = null
+                }
+                LcarsFileAction {
+                    width: LcarsUi.u(184); height: LcarsUi.u(48)
+                    text: "MOVE TO TRASH"
+                    onClicked: root.trashConfirmed()
+                }
+            }
         }
     }
 }

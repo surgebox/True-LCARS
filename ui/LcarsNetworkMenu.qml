@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls.Basic
-import QtQuick.Shapes
 import Quickshell.Io
 import "../theme"
 
@@ -15,33 +14,58 @@ FocusScope {
     // The rail view uses the same controls across the full application field.
     // The header capsule keeps the original centered modal layout.
     property bool embedded: false
+    property bool pingView: false
     property string metricFocus: ""
     property real reservedBottom: 0
     readonly property var passwordField: password
+    readonly property var pingField: pingInput
     property var networkState: ({radio: false, devices: [], networks: [], connectivity: "unknown"})
     // Interface state includes wired links; Wi-Fi radio state alone is not a link.
     readonly property bool hasActiveConnection: networkState.devices.some(
         device => device.state === "connected" || device.state === "connected (externally)")
     property var connectionInfo: ({})
-    property var trafficHistory: []
-    function recordTraffic(details) {
-        if (details.iface && connectionInfo.iface && details.iface !== connectionInfo.iface)
-            trafficHistory = []
-        if (details.iface && details.downloadBps !== null && details.downloadBps !== undefined
-            && details.uploadBps !== null && details.uploadBps !== undefined) {
-            trafficHistory = trafficHistory.concat([{
-                rx: Math.max(0, details.downloadBps), tx: Math.max(0, details.uploadBps)
-            }]).slice(-24)
+    property string pingOutput: ""
+    property string pingStatus: "ENTER A URL OR HOST TO TEST REACHABILITY"
+    property bool pingCancelled: false
+    function pingHost(value) {
+        let input = value.trim()
+        if (/^https?:\/\//i.test(input)) input = input.replace(/^https?:\/\//i, "")
+        else if (input.indexOf("://") >= 0) return ""
+        const authority = input.split(/[/?#]/)[0]
+        if (!authority || authority.indexOf("@") >= 0) return ""
+        if (authority[0] === "[") {
+            const match = authority.match(/^\[([0-9a-fA-F:.]+)\](?::[0-9]+)?$/)
+            return match ? match[1] : ""
         }
+        if (/^[0-9a-fA-F:]+$/.test(authority) && authority.indexOf(":") >= 0)
+            return authority
+        const host = authority.replace(/:[0-9]+$/, "")
+        if (host.length > 253 || !/^[a-zA-Z0-9][a-zA-Z0-9.-]*[a-zA-Z0-9]$/.test(host))
+            return /^[a-zA-Z0-9]$/.test(host) ? host : ""
+        return host
     }
-    function trafficPath(channel, width, height) {
-        const samples = trafficHistory
-        if (samples.length < 2) return ""
-        const peak = Math.max(1024, ...samples.map(sample => Math.max(sample.rx, sample.tx)))
-        return samples.map((sample, i) =>
-            (i ? "L " : "M ") + (i * width / (samples.length - 1)).toFixed(1) + " "
-            + (height - 2 - (Math.min(peak, Math.max(0, sample[channel])) / peak) * (height - 4)).toFixed(1)
-        ).join(" ")
+    function appendPing(line) {
+        pingOutput += line + "\n"
+        Qt.callLater(() => pingScroll.contentY = Math.max(0, pingScroll.contentHeight - pingScroll.height))
+    }
+    function startPing() {
+        if (pingProcess.running) return
+        const host = pingHost(pingInput.text)
+        if (!host) {
+            pingStatus = "ENTER A VALID HTTP URL, HOSTNAME, OR IP ADDRESS"
+            return
+        }
+        pingCancelled = false
+        pingOutput = ""
+        pingStatus = "PINGING " + host
+        pingProcess.command = ["ping", "-n", "-c", "4", "-W", "2", host]
+        pingProcess.running = true
+        pingStarted()
+    }
+    function stopPing() {
+        if (!pingProcess.running) return
+        pingCancelled = true
+        pingProcess.running = false
     }
     readonly property var liveInfo: hasActiveConnection ? connectionInfo : ({})
     function rate(value) {
@@ -70,6 +94,8 @@ FocusScope {
     }
     readonly property string script: Qt.resolvedUrl("../scripts/network.py").toString().replace(/^file:\/\//, "")
     signal dismissed()
+    signal scanStarted()
+    signal pingStarted()
     signal inputFocused(var field, string label)
     signal inputBlurred(var field)
     visible: open
@@ -89,6 +115,7 @@ FocusScope {
                 ? "ESTABLISHING LINK" : "UPDATING INTERFACE"
         }
         service.write(JSON.stringify(Object.assign({op: op}, values || {})) + "\n")
+        if (op === "scan") scanStarted()
     }
     function choose(network) { selected = network; password.text = ""; error = "" }
     function connectSelected() {
@@ -104,13 +131,31 @@ FocusScope {
             password.focus = false
             password.text = ""
             selected = null
-            trafficHistory = []
+            pingView = false
+            stopPing()
+            if (pingInput.activeFocus) pingInput.focus = false
+            root.inputBlurred(pingInput)
         }
     }
     Keys.onEscapePressed: event => { if (root.embedded) root.dismissed(); else root.close(); event.accepted = true }
     Keys.onBacktabPressed: event => { event.accepted = true }
     // Consume keyboard navigation at the modal boundary.
-    Keys.onPressed: event => { if (event.key === Qt.Key_Tab && !password.activeFocus) event.accepted = true }
+    Keys.onPressed: event => { if (event.key === Qt.Key_Tab && !password.activeFocus && !pingInput.activeFocus) event.accepted = true }
+
+    Process {
+        id: pingProcess
+        onExited: (code, status) => {
+            if (root.pingCancelled) {
+                root.pingStatus = "PING STOPPED"
+                root.appendPing("PING STOPPED")
+            } else {
+                root.pingStatus = code === 0 && status === 0 ? "HOST REACHABLE" : "PING FINISHED // NO REPLY OR ERROR"
+                root.appendPing("EXIT STATUS " + code)
+            }
+        }
+        stdout: SplitParser { onRead: line => root.appendPing(line) }
+        stderr: SplitParser { onRead: line => root.appendPing(line) }
+    }
 
     Process {
         id: service
@@ -155,7 +200,6 @@ FocusScope {
             onRead: line => {
                 try {
                     const details = JSON.parse(line)
-                    root.recordTraffic(details)
                     root.connectionInfo = details
                 } catch (e) { root.connectionInfo = ({}) }
             }
@@ -298,15 +342,30 @@ FocusScope {
             width: panel.width - x - LcarsUi.u(root.embedded ? 18 : 24)
             height: panel.height - y - LcarsUi.u(root.embedded ? 44 : 76)
             LcarsLabel {
-                width: parent.width - LcarsUi.u(430); height: LcarsUi.u(56)
-                text: root.busy ? root.activity : root.networkState.radio ? "WIRELESS ACCESS" : "WIRELESS OFFLINE"
+                width: parent.width - LcarsUi.u(640); height: LcarsUi.u(56)
+                text: root.pingView ? "PING // DIAGNOSTICS"
+                    : root.busy ? root.activity : root.networkState.radio ? "WIRELESS ACCESS" : "WIRELESS OFFLINE"
                 size: 28; fit: true; color: LcarsUi.sky
             }
             Row {
                 anchors.right: parent.right; spacing: LcarsUi.u(12)
                 LcarsButton {
+                    objectName: "networkPingTab"
+                    width: LcarsUi.u(180); height: LcarsUi.u(56); size: 23
+                    text: root.pingView ? "NETWORKS" : "PING"
+                    color: root.pingView ? LcarsUi.sky : LcarsUi.mauve
+                    radiusTL: LcarsUi.u(28); radiusBL: LcarsUi.u(28)
+                    radiusTR: root.pingView ? LcarsUi.u(28) : 0
+                    radiusBR: root.pingView ? LcarsUi.u(28) : 0
+                    onClicked: {
+                        if (root.pingView && pingInput.activeFocus) pingInput.focus = false
+                        root.pingView = !root.pingView
+                    }
+                }
+                LcarsButton {
                     objectName: "networkRadio"
                     width: LcarsUi.u(210); height: LcarsUi.u(56); size: 24
+                    visible: !root.pingView
                     text: root.networkState.radio ? "WI-FI · ON" : "WI-FI · OFF"
                     color: root.networkState.radio ? LcarsUi.violet : LcarsUi.grey
                     enabled: root.ready && !root.busy; opacity: enabled ? 1 : 0.45
@@ -316,6 +375,7 @@ FocusScope {
                 LcarsButton {
                     objectName: "networkScan"
                     width: LcarsUi.u(180); height: LcarsUi.u(56); size: 24; text: "SCAN"
+                    visible: !root.pingView
                     color: LcarsUi.amber
                     radiusTR: LcarsUi.u(28); radiusBR: LcarsUi.u(28)
                     enabled: root.ready && !root.busy && root.networkState.radio; opacity: enabled ? 1 : 0.45
@@ -323,12 +383,13 @@ FocusScope {
                 }
             }
             LcarsLabel {
+                visible: !root.pingView
                 y: LcarsUi.u(64); width: parent.width; height: LcarsUi.u(32)
                 text: root.networkState.devices.filter(d => d.state === "connected").map(d => d.iface + " · " + d.name).join("    /    ") || "NO ACTIVE LINK"
                 size: 20; color: LcarsUi.sky; elide: Text.ElideRight; caps: false
             }
             LcarsLabel {
-                visible: root.embedded && root.metricFocus !== ""
+                visible: !root.pingView && root.embedded && root.metricFocus !== ""
                 x: parent.width * 0.55; y: LcarsUi.u(64)
                 width: parent.width * 0.45; height: LcarsUi.u(32)
                 text: root.metricReadout; size: 20; color: LcarsUi.gold; fit: true
@@ -337,6 +398,7 @@ FocusScope {
             ListView {
                 id: networks
                 objectName: "networkList"
+                visible: !root.pingView
                 y: LcarsUi.u(112); width: parent.width
                 height: root.embedded ? Math.max(LcarsUi.u(82), content.height - LcarsUi.u(300)) : LcarsUi.u(300)
                 model: root.networkState.networks
@@ -406,9 +468,9 @@ FocusScope {
             }
             Item {
                 id: selectionControls
+                visible: !root.pingView && !!root.selection
                 y: root.embedded ? networks.y + networks.height + LcarsUi.u(12) : LcarsUi.u(426)
                 width: parent.width; height: LcarsUi.u(112)
-                visible: !!root.selection
                 LcarsLabel {
                     width: parent.width - LcarsUi.u(230); height: LcarsUi.u(38)
                     text: root.selection ? root.selection.ssid : ""; caps: false
@@ -460,11 +522,12 @@ FocusScope {
             }
             LcarsLabel {
                 y: selectionControls.y; width: parent.width; height: LcarsUi.u(100)
-                visible: !root.selection
+                visible: !root.pingView && !root.selection
                 text: "SELECT A NETWORK TO ESTABLISH OR MANAGE A LINK"
                 size: 24; color: LcarsUi.mauve; wrapMode: Text.Wrap
             }
             LcarsLabel {
+                visible: !root.pingView
                 y: root.embedded ? selectionControls.y + LcarsUi.u(116) : LcarsUi.u(548)
                 width: parent.width - LcarsUi.u(270); height: LcarsUi.u(76)
                 text: root.error || (root.busy ? root.activity + "…" : "")
@@ -474,7 +537,7 @@ FocusScope {
             Row {
                 y: root.embedded ? selectionControls.y + LcarsUi.u(132) : LcarsUi.u(568)
                 spacing: LcarsUi.u(24)
-                visible: !root.error && !root.busy
+                visible: !root.pingView && !root.error && !root.busy
                 Repeater {
                     model: [{text: "CURRENT", color: "#66cc99"}, {text: "SAVED", color: LcarsUi.violet}, {text: "NEW / UNSAVED", color: LcarsUi.peach}]
                     LcarsLabel {
@@ -484,63 +547,91 @@ FocusScope {
                 }
             }
             Item {
-                id: trafficGraph
-                objectName: "networkTrafficGraph"
-                anchors.right: parent.right
-                y: root.embedded ? selectionControls.y + LcarsUi.u(116) : LcarsUi.u(548)
-                width: LcarsUi.u(250); height: LcarsUi.u(66)
+                id: pingPane
+                objectName: "networkPingPane"
+                visible: root.pingView
+                y: LcarsUi.u(112)
+                width: parent.width
+                height: parent.height - y - LcarsUi.u(4)
+
+                LcarsLabel {
+                    text: "TARGET // URL OR HOST"
+                    size: 21; color: LcarsUi.mauve
+                    height: LcarsUi.u(34)
+                }
+                TextField {
+                    id: pingInput
+                    objectName: "networkPingInput"
+                    y: LcarsUi.u(40)
+                    width: parent.width - LcarsUi.u(198)
+                    height: LcarsUi.u(60)
+                    placeholderText: "example.com  /  https://example.com"
+                    color: LcarsUi.ice; placeholderTextColor: LcarsUi.mauve
+                    font.family: LcarsUi.fontMono; font.pixelSize: LcarsUi.u(22)
+                    leftPadding: LcarsUi.u(16)
+                    background: Rectangle {
+                        color: "#15121c"
+                        border.color: pingInput.activeFocus ? LcarsUi.peach : LcarsUi.plum
+                        border.width: 2
+                    }
+                    onActiveFocusChanged: {
+                        if (activeFocus) root.inputFocused(pingInput, "PING TARGET")
+                        else root.inputBlurred(pingInput)
+                    }
+                    onAccepted: root.startPing()
+                }
+                LcarsButton {
+                    objectName: "networkPingAction"
+                    anchors.right: parent.right
+                    y: LcarsUi.u(40)
+                    width: LcarsUi.u(186); height: LcarsUi.u(60); size: 26
+                    text: pingProcess.running ? "STOP" : "PING"
+                    color: pingProcess.running ? LcarsUi.salmon : LcarsUi.gold
+                    radiusTR: LcarsUi.u(30); radiusBR: LcarsUi.u(30)
+                    onClicked: pingProcess.running ? root.stopPing() : root.startPing()
+                }
                 Rectangle {
-                    anchors.fill: parent
-                    color: "#111523"
+                    id: pingConsole
+                    y: LcarsUi.u(116)
+                    width: parent.width
+                    height: Math.max(LcarsUi.u(80), parent.height - y)
+                    color: "#0d0c13"
                     border.color: LcarsUi.violet
-                    border.width: Math.max(1, LcarsUi.u(1))
-                }
-                LcarsLabel {
-                    x: LcarsUi.u(8); y: LcarsUi.u(2)
-                    text: "LIVE TRAFFIC"; size: 15; color: LcarsUi.mauve
-                }
-                LcarsLabel {
-                    anchors.right: parent.right; anchors.rightMargin: LcarsUi.u(8)
-                    y: LcarsUi.u(2); text: "RX  /  TX"; size: 15; color: LcarsUi.sky
-                }
-                Repeater {
-                    model: 2
+                    border.width: 2
+                    LcarsLabel {
+                        x: LcarsUi.u(16); y: LcarsUi.u(8)
+                        width: parent.width - LcarsUi.u(32); height: LcarsUi.u(32)
+                        text: root.pingStatus
+                        size: 20; color: pingProcess.running ? LcarsUi.gold : LcarsUi.mauve
+                        elide: Text.ElideRight
+                    }
                     Rectangle {
-                        required property int index
-                        x: LcarsUi.u(7)
-                        y: LcarsUi.u(34 + index * 12)
-                        width: trafficGraph.width - LcarsUi.u(14)
-                        height: Math.max(1, LcarsUi.u(1))
-                        color: "#344158"
+                        x: LcarsUi.u(12); y: LcarsUi.u(46)
+                        width: parent.width - LcarsUi.u(24); height: 2
+                        color: LcarsUi.violet
+                    }
+                    Flickable {
+                        id: pingScroll
+                        x: LcarsUi.u(14); y: LcarsUi.u(56)
+                        width: parent.width - LcarsUi.u(28)
+                        height: Math.max(0, parent.height - y - LcarsUi.u(12))
+                        clip: true
+                        contentHeight: Math.max(height, pingText.paintedHeight)
+                        boundsBehavior: Flickable.StopAtBounds
+                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                        TextEdit {
+                            id: pingText
+                            width: pingScroll.width - LcarsUi.u(14)
+                            height: Math.max(pingScroll.height, paintedHeight)
+                            text: root.pingOutput
+                            readOnly: true; selectByMouse: true
+                            wrapMode: TextEdit.WrapAnywhere
+                            color: LcarsUi.ice
+                            font.family: LcarsUi.fontMono
+                            font.pixelSize: LcarsUi.u(17)
+                        }
                     }
                 }
-                Shape {
-                    id: chart
-                    x: LcarsUi.u(7); y: LcarsUi.u(25)
-                    width: parent.width - LcarsUi.u(14)
-                    height: parent.height - LcarsUi.u(31)
-                    preferredRendererType: Shape.CurveRenderer
-                    ShapePath {
-                        strokeColor: LcarsUi.sky; strokeWidth: LcarsUi.u(2)
-                        fillColor: "transparent"
-                        PathSvg { path: root.trafficPath("rx", chart.width, chart.height) }
-                    }
-                    ShapePath {
-                        strokeColor: LcarsUi.mauve; strokeWidth: LcarsUi.u(2)
-                        fillColor: "transparent"
-                        PathSvg { path: root.trafficPath("tx", chart.width, chart.height) }
-                    }
-                }
-                LcarsLabel {
-                    anchors.fill: parent
-                    visible: root.trafficHistory.length < 2
-                    text: root.hasActiveConnection ? "COLLECTING ACTIVITY…" : "NO ACTIVE LINK"
-                    size: 17; color: LcarsUi.mauve
-                    horizontalAlignment: Text.AlignHCenter
-                }
-                Accessible.role: Accessible.Chart
-                Accessible.name: "Live network traffic, download " + root.rate(root.liveInfo.downloadBps)
-                    + ", upload " + root.rate(root.liveInfo.uploadBps)
             }
 
         }
