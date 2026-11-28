@@ -1845,6 +1845,10 @@ Item {
                 enabled: win.desktopMode
                 cursorShape: Qt.PointingHandCursor
                 property bool held: false
+                // A touchscreen tap can last longer than the platform default
+                // press-and-hold interval. Keep tap-to-toggle drag reliable and
+                // reserve the detail frame for a deliberate, longer hold.
+                pressAndHoldInterval: 1200
                 onPressed: {
                     held = false
                     win.touchWindowControl()
