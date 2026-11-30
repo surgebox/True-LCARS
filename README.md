@@ -75,11 +75,10 @@ dialogs.
 Fedora 44/45 do not package Hyprland in their official repositories. If it is
 missing, the installer enables the community `ashbuk/Hyprland-Fedora` COPR and
 installs Hyprland 0.55 or newer. DNF shows the exact download and installed
-sizes before proceeding. Fedora 44 uses Font Awesome 6; the installed copy of
-the QML is adjusted to that font. Its mono text uses Fedora's JetBrains Mono
-font. The source files remain unchanged. The
-installer uses Fedora's official Quickshell package (a 0.2.1-based snapshot on
-both releases), not the newer Omarchy build used during development.
+sizes before proceeding. LCARS bundles Font Awesome 7 Free Solid for its
+desktop controls and file icons. Fedora's JetBrains Mono provides the mono
+text. The installer uses Fedora's official Quickshell package (a 0.2.1-based
+snapshot on both releases), not the newer Omarchy build used during development.
 
 To remove the login entry and copied LCARS files, run `./uninstall-fedora.sh`.
 Use `./uninstall-fedora.sh --remove-packages` to also ask DNF to remove the

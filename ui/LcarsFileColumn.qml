@@ -145,8 +145,7 @@ Rectangle {
                 Text {
                     anchors.centerIn: parent
                     text: entryRow.typeInfo.glyph
-                    font.family: "Font Awesome 7 Free Solid"
-                    font.pixelSize: LcarsUi.u(27)
+                    font: LcarsUi.glyphFont(LcarsUi.u(27))
                     color: entryRow.typeInfo.color
                 }
             }

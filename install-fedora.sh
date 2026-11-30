@@ -26,6 +26,7 @@ command -v sudo >/dev/null || die 'sudo is required.'
 [[ -f $here/desktop.qml && -f $here/ShellContent.qml &&
    -f $here/IntroScreen.qml && -f $here/assets/lcars-wallpaper.png &&
    -f $here/assets/lcars-intro.webm && -f $here/assets/arrange-arrow.png &&
+   -s $here/assets/fonts/fa-solid-900.otf && -s $here/assets/fonts/fontawesome-LICENSE.txt &&
    -f $here/scripts/app_layout.py ]] ||
     die 'Desktop files are missing. Use a complete checkout of the current project.'
 
@@ -33,11 +34,6 @@ packages=(quickshell qt6-qtdeclarative qt6-qtmultimedia NetworkManager
     pipewire-utils pulseaudio-utils brightnessctl poppler-utils ffmpeg-free python3 xdg-utils
     kitty fontconfig curl jetbrains-mono-fonts dbus-tools xdg-desktop-portal-gtk
     mate-polkit iw iputils wtype xdotool python3-gobject gtk3 qt6-qtsvg at-spi2-core flatpak)
-if [[ $VERSION_ID == 45 ]]; then
-    packages+=(fontawesome-7-free-fonts)
-else
-    packages+=(fontawesome-6-free-fonts)
-fi
 
 if ! command -v Hyprland >/dev/null || ! command -v hyprctl >/dev/null; then
     packages+=(hyprland)
@@ -107,11 +103,13 @@ curl -fL --retry 3 -o "$tmp_dir/OFL.txt" "$font_url/OFL.txt"
 fc-scan --format '%{family}\n' "$tmp_dir/Antonio.ttf" | grep -qx 'Antonio' ||
     die 'The Antonio download is not a valid Antonio font.'
 
-sudo install -d -m 755 "$app_dir" "$app_dir/ui" "$app_dir/theme" "$app_dir/scripts" "$app_dir/assets" "$app_dir/assets/sounds" "$font_dir"
+sudo install -d -m 755 "$app_dir" "$app_dir/ui" "$app_dir/theme" "$app_dir/scripts" \
+    "$app_dir/assets" "$app_dir/assets/sounds" "$app_dir/assets/fonts" "$font_dir"
 sudo install -m 644 "$here/desktop.qml" "$here/ShellContent.qml" "$here/IntroScreen.qml" "$app_dir/"
 sudo install -m 644 "$here/assets/lcars-wallpaper.png" "$app_dir/assets/lcars-wallpaper.png"
 sudo install -m 644 "$here/assets/lcars-intro.webm" "$app_dir/assets/lcars-intro.webm"
 sudo install -m 644 "$here/assets/arrange-arrow.png" "$app_dir/assets/arrange-arrow.png"
+sudo install -m 644 "$here/assets/fonts/fa-solid-900.otf" "$here/assets/fonts/fontawesome-LICENSE.txt" "$app_dir/assets/fonts/"
 sudo install -m 644 "$here"/assets/sounds/*.mp3 "$here"/assets/sounds/*.wav "$app_dir/assets/sounds/"
 sudo install -m 644 "$here"/ui/*.qml "$app_dir/ui/"
 sudo install -m 644 "$here"/theme/*.qml "$here"/theme/qmldir "$app_dir/theme/"
@@ -119,13 +117,6 @@ sudo install -m 644 "$here"/scripts/*.py "$here"/scripts/*.sh "$app_dir/scripts/
 sudo install -m 644 "$tmp_dir/Antonio.ttf" "$font_dir/Antonio.ttf"
 sudo install -m 644 "$tmp_dir/OFL.txt" "$font_dir/OFL.txt"
 sudo sed -i 's/JetBrainsMono NF/JetBrains Mono/g' "$app_dir/theme/LcarsUi.qml"
-
-# Fedora 44 provides Font Awesome 6, and the QML's icon codepoints are from
-# the Free Solid set shared by versions 6 and 7.
-if [[ $VERSION_ID == 44 ]]; then
-    sudo sed -i 's/Font Awesome 7 Free Solid/Font Awesome 6 Free Solid/g' \
-        "$app_dir/ShellContent.qml" "$app_dir"/ui/*.qml
-fi
 
 sudo install -m 644 "$here/session/hyprland.lua" "$app_dir/hyprland.lua"
 sudo install -m 755 "$here/session/lcars-session" "$launcher"

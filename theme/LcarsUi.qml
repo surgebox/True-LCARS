@@ -21,6 +21,18 @@ QtObject {
     // -- type ------------------------------------------------------------------
     readonly property string font: "Antonio"
     readonly property string fontMono: "JetBrainsMono NF"
+    readonly property FontLoader iconFace: FontLoader {
+        source: "../assets/fonts/fa-solid-900.otf"
+    }
+
+    function glyphFont(pixelSize: int): font {
+        return Qt.font({
+            family: iconFace.name,
+            styleName: iconFace.font.styleName,
+            weight: iconFace.font.weight,
+            pixelSize: pixelSize
+        })
+    }
 
     // -- palette ---------------------------------------------------------------
     // Classic LCARS: a warm orange core, surrounded by saturated pastel blocks.

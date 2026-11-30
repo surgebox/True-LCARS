@@ -1143,8 +1143,7 @@ Item {
                 anchors.centerIn: parent
                 visible: dropPreview.zone !== "center"
                 text: "\uf077"
-                font.family: "Font Awesome 7 Free Solid"
-                font.pixelSize: Math.round(dropPreview.iconSize * 0.67)
+                font: LcarsUi.glyphFont(Math.round(dropPreview.iconSize * 0.67))
                 color: LcarsUi.black
                 rotation: dropPreview.zone === "right" ? 90
                     : dropPreview.zone === "bottom" ? 180
@@ -1160,16 +1159,14 @@ Item {
                     anchors.horizontalCenter: parent.horizontalCenter
                     y: parent.height * 0.05
                     text: "\uf054"
-                    font.family: "Font Awesome 7 Free Solid"
-                    font.pixelSize: Math.round(dropPreview.iconSize * 0.49)
+                    font: LcarsUi.glyphFont(Math.round(dropPreview.iconSize * 0.49))
                     color: LcarsUi.black
                 }
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
                     y: parent.height * 0.49
                     text: "\uf053"
-                    font.family: "Font Awesome 7 Free Solid"
-                    font.pixelSize: Math.round(dropPreview.iconSize * 0.49)
+                    font: LcarsUi.glyphFont(Math.round(dropPreview.iconSize * 0.49))
                     color: LcarsUi.black
                 }
             }
@@ -1836,8 +1833,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 text: win.dragMode ? "\uf255" : "\uf256"
                 color: LcarsUi.black
-                font.family: "Font Awesome 7 Free Solid"
-                font.pixelSize: Math.round(LcarsUi.u(33))
+                font: LcarsUi.glyphFont(Math.round(LcarsUi.u(33)))
                 horizontalAlignment: Text.AlignHCenter
             }
             MouseArea {
@@ -2208,8 +2204,7 @@ Item {
             anchors.centerIn: parent
             text: "\uf077"
             color: LcarsUi.ink
-            font.family: "Font Awesome 7 Free Solid"
-            font.pixelSize: Math.round(LcarsUi.u(21))
+            font: LcarsUi.glyphFont(Math.round(LcarsUi.u(21)))
         }
         Column {
             visible: keyboardChevron.trayVisible

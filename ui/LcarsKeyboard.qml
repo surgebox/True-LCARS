@@ -130,7 +130,7 @@ Item {
         border.color: LcarsUi.ink; border.width: LcarsUi.u(1)
         Row {
             anchors.centerIn: parent; spacing: LcarsUi.u(5)
-            Text { text: "\uf11c"; color: LcarsUi.ink; font.family: "Font Awesome 7 Free Solid"; font.pixelSize: LcarsUi.u(14) }
+            Text { text: "\uf11c"; color: LcarsUi.ink; font: LcarsUi.glyphFont(LcarsUi.u(14)) }
             LcarsLabel { text: root.keyboardAutoPull ? "VIRTUAL" : "PHYSICAL"; size: 12; color: LcarsUi.ink }
         }
         MouseArea {

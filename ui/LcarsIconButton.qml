@@ -15,14 +15,12 @@ import "../theme"
 // brings up a solid block behind it and cuts the glyph through with a bar - so
 // the control only asserts itself when the state is not the default one.
 //
-// The glyph uses an icon font (Font Awesome), not the LCARS display face, so it
-// takes its own font family.
+// The glyph uses the Font Awesome face bundled with LCARS.
 // ---------------------------------------------------------------------------
 Item {
     id: root
 
     property string glyph: "\uf025"                  // Font Awesome fallback
-    property string iconFont: "Font Awesome 7 Free Solid"
     // Supply a component here to draw the icon instead of typing a glyph - the
     // volume speaker needs a wave count that no font provides.
     property Component icon: null
@@ -78,8 +76,7 @@ Item {
             anchors.verticalCenterOffset: Math.round(LcarsUi.u(root.glyphSize) * 0.04)
             text: root.glyph
             color: root.active ? root.activeIconColor : root.iconColor
-            font.family: root.iconFont
-            font.pixelSize: Math.round(LcarsUi.u(root.glyphSize))
+            font: LcarsUi.glyphFont(Math.round(LcarsUi.u(root.glyphSize)))
         }
 
         // ---- the cut -------------------------------------------------------

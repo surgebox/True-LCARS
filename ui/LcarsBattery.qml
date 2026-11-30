@@ -45,8 +45,7 @@ Item {
         text: !root.present || root.percent < 10 ? "\uf244"
             : root.percent < 35 ? "\uf243" : root.percent < 65 ? "\uf242"
             : root.percent < 90 ? "\uf241" : "\uf240"
-        font.family: "Font Awesome 7 Free Solid"
-        font.pixelSize: LcarsUi.u(root.vertical ? 18 : 22)
+        font: LcarsUi.glyphFont(LcarsUi.u(root.vertical ? 18 : 22))
         color: root.levelColor
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
